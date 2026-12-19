@@ -264,8 +264,8 @@ h2.t{font-size:26px;letter-spacing:-.02em}
     </section>
     <!-- VIDEO -->
     <section class="view" id="v-video">
-      <h2 class="t">Video</h2><p class="sub">Text to video with the free engine. Sign in to Puter once to start.</p>
-      <div class="panel promptbox"><textarea id="vprompt" maxlength="800" placeholder="A slow drone shot over misty Kerala backwaters at sunrise, realistic, cinematic" aria-label="Video prompt" style="min-height:96px"></textarea></div>
+      <h2 class="t">Video</h2><p class="sub">Describe a scene. The more detail you give, the closer the video matches.</p>
+      <div class="panel promptbox"><textarea id="vprompt" maxlength="1500" placeholder="A woman walks through a rainy Kochi street at night, neon reflections on wet roads, cinematic, realistic" aria-label="Video prompt" style="min-height:110px"></textarea></div>
       <div class="field"><div class="lbl">Model</div><select id="vmodel" class="sel"></select></div>
       <input id="vcustom" class="sel" placeholder="Or type a model id (optional)" aria-label="Custom model id" autocomplete="off">
       <div class="row3">
@@ -273,8 +273,9 @@ h2.t{font-size:26px;letter-spacing:-.02em}
         <div class="field"><div class="lbl">Quality</div><select id="vres" class="sel"></select></div>
         <div class="field"><div class="lbl">Shape</div><select id="vasp" class="sel"></select></div>
       </div>
-      <label class="note" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="vtest" style="width:auto"> Make a free sample clip first (no credits used)</label>
-      <p class="note">Length, quality and shape are requests. Each model decides what it supports, so some clips may be shorter or lower resolution. Long 1080p clips use more of your Puter credits.</p>
+      <div class="field"><div class="lbl">Speech</div><select id="vvoice" class="sel"></select></div>
+      <div class="panel promptbox" id="vdlgbox"><textarea id="vdlg" placeholder="Type what should be said, for example: Welcome to Kochi. Let me show you around." aria-label="Dialogue or narration" style="min-height:70px"></textarea></div>
+      <p class="note">Sound is built in for the models listed. "Spoken by the video model" asks the model to say your words, but it may not match them exactly. "Voiceover" always reads your exact text. Longer and 1080p clips cost more Puter credits. Kling at 1080p is the most expensive.</p>
       <button class="cta" id="vgen">Generate video</button>
       <div class="err" id="verr"></div>
       <div id="vstat"></div>
@@ -333,7 +334,7 @@ const RATIOS=[["1:1",1024,1024,22,22],["3:4",896,1152,18,24],["4:3",1152,896,24,
 const IDEAS=["A lighthouse on a cliff during a thunderstorm","A tiny astronaut watering plants on the moon","Misty Kerala backwaters at sunrise, houseboat","A glass city floating above the clouds","A cat samurai under cherry blossoms","Mystery old house in a foggy forest at night","A neon-lit chai stall in a rainy cyberpunk city","An underwater temple glowing with jellyfish"];
 const MSGS=["Warming up the canvas","Mixing colors","Sketching the scene","Adding light and shadow","Polishing details","Almost there"];
 const IMODELS=[["","Default (best available)"],["google/gemini-2.5-flash-image","Nano Banana (fast)"],["black-forest-labs/flux-2-klein-4b","FLUX.2 Klein"],["stabilityai/stable-diffusion-xl-base-1.0","Stable Diffusion XL"],["x-ai/grok-imagine-image","Grok Imagine"]];
-const VMODELS=[["","Default (Puter picks)"],["bytedance/seedance-1.0-pro","Seedance 1.0 Pro"],["wan-ai/wan2.7-t2v","Wan 2.7"],["wan-ai/wan2.2-t2v-a14b","Wan 2.2"],["vidu/vidu-q1","Vidu Q1"]];
+const VMODELS=[["wan-ai/wan2.7-t2v","Wan 2.7: up to 15s, 1080p, with sound"],["kling-4.0","Kling 4.0: up to 30s, 1080p, best quality, with sound"],["google/veo-3.1","Veo 3.1: up to 8s, realistic, with sound"],["seedance-2-0","Seedance 2.0: up to 15s, 1080p, with sound"],["minimax-h3","MiniMax H3: up to 15s, with sound"],["kling-4.0-flash","Kling 4.0 Flash: cheaper, 720p"]];
 let S={style:0,ratio:0,count:1,gallery:[],user:null,view:"create",edit:null};
 
 /* ---------- free engine (Puter) ---------- */
@@ -583,47 +584,61 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("#viewer").classL
 
 /* ---------- video ---------- */
 function fillSel(el,list,def){el.innerHTML="";list.forEach(v=>{const o=document.createElement("option");const val=Array.isArray(v)?v[0]:v;const lab=Array.isArray(v)?v[1]:(typeof v==="number"?v+" seconds":v);o.value=val;o.textContent=lab;el.append(o)});if(def!=null)el.value=def}
-fillSel($("#vmodel"),VMODELS,"");
-fillSel($("#vdur"),[5,8,10],10);
+fillSel($("#vmodel"),VMODELS,VMODELS[0][0]);
+fillSel($("#vdur"),[5,8,10,15],10);
 fillSel($("#vres"),["720p","1080p"],"1080p");
 fillSel($("#vasp"),["16:9","9:16","1:1"],"16:9");
+fillSel($("#vvoice"),[["none","No speech"],["model","Spoken by the video model"],["tts","Voiceover (text to speech)"]],"none");
+const SIZES={"16:9":[1920,1080],"9:16":[1080,1920],"1:1":[1080,1080]};
+function vVoiceUI(){$("#vdlgbox").style.display=$("#vvoice").value==="none"?"none":""}
+$("#vvoice").onchange=vVoiceUI;vVoiceUI();
+function vErr(e){
+  const m=errMsg(e);
+  if(/insufficient|funds|credit|balance/i.test(m))return "Not enough Puter credits for this clip. Try a shorter length, 720p, or a cheaper model such as Wan 2.7, then try again.";
+  return m;
+}
 $("#vgen").onclick=async()=>{
   const err=$("#verr");err.textContent="";
   const prompt=$("#vprompt").value.trim();
   if(!prompt)return err.textContent="Describe the video first.";
+  const voice=$("#vvoice").value,dlg=$("#vdlg").value.trim();
+  if(voice!=="none"&&!dlg)return err.textContent="Type the dialogue or narration, or choose No speech.";
   const btn=$("#vgen");btn.disabled=true;btn.classList.add("busy");btn.textContent="Generating...";
   const stat=$("#vstat");
-  const test=$("#vtest").checked;
   const done=()=>{btn.disabled=false;btn.classList.remove("busy");btn.textContent="Generate video"};
   try{await ensurePuter()}catch(e){err.textContent=errMsg(e);done();return}
   const t0=Date.now();
-  const show=m=>{const s=Math.floor((Date.now()-t0)/1000);stat.innerHTML='<div class="vwait"><div class="ring"></div><b>'+esc(m)+'</b><span class="note">'+Math.floor(s/60)+":"+String(s%60).padStart(2,"0")+' elapsed. Videos usually take 1 to 5 minutes. Keep this page open.</span></div>'};
+  const show=m=>{const s=Math.floor((Date.now()-t0)/1000);stat.innerHTML='<div class="vwait"><div class="ring"></div><b>'+esc(m)+'</b><span class="note">'+Math.floor(s/60)+":"+String(s%60).padStart(2,"0")+' elapsed. Real videos take 1 to 10 minutes. Keep this page open.</span></div>'};
   show("Sending your idea");
   const tick=setInterval(()=>show("Rendering your video"),1000);
   try{
     const model=($("#vcustom").value.trim())||$("#vmodel").value;
-    const base={};if(model)base.model=model;
-    const full={...base,duration:+$("#vdur").value,resolution:$("#vres").value,aspect_ratio:$("#vasp").value};
-    let v;
-    if(test){v=await puter.ai.txt2vid(prompt,true)}
-    else{
-      try{v=await puter.ai.txt2vid(prompt,full)}
-      catch(e1){show("Retrying with default settings");v=await puter.ai.txt2vid(prompt,base)}
-    }
+    const [w,h]=SIZES[$("#vasp").value];
+    const finalPrompt=voice==="model"?(prompt+'. Spoken dialogue, clearly audible: "'+dlg+'"'):prompt;
+    const o={prompt:finalPrompt,seconds:+$("#vdur").value,size:$("#vres").value,width:w,height:h,test_mode:false};
+    if(model)o.model=model;
+    const v=await puter.ai.txt2vid(o);
     if(!v)throw new Error("No video was returned.");
-    const el=(v instanceof HTMLElement)?v:null;
-    const src=el?(el.src||(el.querySelector("source")||{}).src):(v.url||v.src||String(v));
+    const src=(v instanceof HTMLElement)?(v.src||(v.querySelector("source")||{}).src):(v.src||v.url||String(v));
+    if(!src)throw new Error("The video had no address.");
+    if(/sample/i.test(src)&&/puter/i.test(src))throw new Error("Only a sample clip came back. Check your Puter credits and try again.");
+    let aud=null;
+    if(voice==="tts"){show("Recording the voiceover");aud=await puter.ai.txt2speech(dlg)}
     const c=document.createElement("div");c.className="vcard";
-    const vid=document.createElement("video");vid.src=src;vid.controls=true;vid.playsInline=true;vid.loop=true;vid.autoplay=true;
+    const vid=document.createElement("video");vid.src=src;vid.controls=true;vid.playsInline=true;vid.preload="metadata";
+    if(aud){vid.volume=.35;vid.onplay=()=>{try{aud.currentTime=vid.currentTime;aud.play()}catch{}};vid.onpause=()=>{try{aud.pause()}catch{}};vid.onseeked=()=>{try{aud.currentTime=vid.currentTime}catch{}}}
+    else vid.loop=true;
     const m=document.createElement("div");m.className="vm";
     const sp=document.createElement("span");sp.textContent=prompt;
+    vid.onloadedmetadata=()=>{sp.textContent=vid.videoWidth+"x"+vid.videoHeight+" · "+vid.duration.toFixed(1)+"s · "+prompt};
     const a=document.createElement("button");a.className="mini";a.textContent="Save";a.onclick=()=>download(src,"mp4");
-    m.append(sp,a);c.append(vid,m);$("#vout").prepend(c);
-    toast(test?"Sample clip ready":"Your video is ready");
-  }catch(ex){err.textContent=errMsg(ex)}
+    m.append(sp,a);c.append(vid,m);
+    if(aud){const n=document.createElement("p");n.className="note";n.style.padding="0 14px 12px";n.textContent="Press play on the video to hear the voiceover with it.";c.append(n)}
+    $("#vout").prepend(c);
+    toast("Your video is ready");
+  }catch(ex){err.textContent=vErr(ex)}
   clearInterval(tick);stat.innerHTML="";done();
 };
-
 
 /* ---------- fireflies ---------- */
 (function(){const c=$("#ff"),x=c.getContext("2d");let w,h;const P=[];const N=46;
